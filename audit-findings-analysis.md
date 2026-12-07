@@ -1,12 +1,42 @@
 # Security Audit Findings & Analysis Report
 
-**Target Application**: Laravel 12 Web Application
+**Target Application**: Interest Test web application (Laravel 12)
 
-**Audit Date**: April 2026
+**Audit Date**: April 2026, **verification retest**: 7 December 2026
 
 **Scope**: SCA (Dependencies), SAST (Source Code), IaC (Docker Infrastructure), DAST (Dynamic Testing)
 
-This report documents the vulnerabilities identified during the security audit and provides technical recommendations for remediation.
+---
+
+## 📋 Management Summary
+
+*For management and other non-technical readers. The rest of the report is meant for developers.*
+
+### Overall security level: ❌ Insufficient. Fix the urgent items before relying on it for real client data
+
+The application handles personal data and test results of clients. The basics are partly in place (error details are hidden from visitors, and repeated guessing on one account is blocked), but we could demonstrate ways around the protection of accounts and screens.
+
+### Which vulnerabilities are there, and how critical are they?
+
+| Level | What is wrong | What could happen | Proven? | Action |
+| :--- | :--- | :--- | :--- | :--- |
+| 🔴 **Critical** | Internal parts of the system (database, cache, application engine) are opened to the network by the server configuration. | An outsider could bypass the website and attack the data or the server directly. | Yes in a test copy. The live server and its firewall were **not** tested. | Immediately |
+| 🟠 **High** | The login does not stop someone who tries one common password on many accounts. | Accounts with weak passwords can be taken over unnoticed. | Yes, we logged in this way. | Within 2 weeks |
+| 🟠 **High** | Database and cache passwords are short and stored with the source code. | Anyone with access to the code has these passwords. | Yes | Within 2 weeks |
+| 🟡 **Medium** | A staff member can enter a "name" that is actually a hidden program. | It runs in a colleague's browser and can act on their behalf. | Yes | Within 1 month |
+| 🟡 **Medium** | Errors in the website are not being recorded. | Attacks and faults can go unnoticed. | Yes | Within 1 month |
+| 🟡 **Medium** | Parts of the system run with full administrator rights. | If someone breaks in, the damage is larger. | Yes | Within 1 month |
+| ⚪ **Low** | Four smaller points: an admin tool weakness, a broken second login address, unnecessary software and no automatic health check. | Limited. | Yes | Planned maintenance |
+| ⚪ **Low** | Three warnings from the automatic scanners (one labelled "critical" by the scanner). | We found no way to abuse them in this application. | Tested or code-checked | Update during maintenance |
+
+**In numbers**: 1 critical, 2 high, 3 medium. The remaining points are low.
+
+### What we ask management to decide
+
+1. **This week**: have someone confirm that the live server does not expose the internal parts, and close them in the configuration. This is a small change.
+2. **Within 2 weeks**: fix the login protection and replace the stored passwords. Estimated effort: 1 to 2 developer days.
+3. **Within 1 month**: fix the medium points. Estimated effort: 2 to 3 developer days.
+4. **Ongoing**: schedule monthly software updates. Since the audit in April, many new warnings about outdated components have been published and these have not yet been assessed.
 
 ---
 
@@ -47,70 +77,121 @@ The audit used a multi-layered approach combining automated scanning and manual 
 
 ## 🚦 Vulnerability Triage
 
-The following vulnerabilities were identified and verified as True Positives.
+### How a finding was classified
 
-| Finding ID | Vulnerability | Severity | Status | Justification |
-| :--- | :--- | :--- | :--- | :--- |
-| **SCA-01** | [`lodash`: Code Injection (CVE-2026-4800)](https://nvd.nist.gov/vuln/detail/CVE-2026-4800) | **Critical** | True Positive | Critical impact on frontend/backend template processing; vulnerable version 4.17.23 is used (CVSS 9.8). |
-| **SCA-02** | [`symfony/http-foundation`: Auth Bypass (CVE-2025-64500)](https://nvd.nist.gov/vuln/detail/CVE-2025-64500) | **High** | True Positive | PATH_INFO parsing error can lead to prefix-based authorization bypass (CVSS 7.3). |
-| **IAC-01** | Running as Root (Privilege Escalation)| **High** | True Positive | Missing `USER` command in both Dockerfiles (CWE-250). High escape risk. |
-| **SCA-03** | `league/commonmark`: XSS / SSRF | **Medium** | True Positive | Vulnerable version if rendering untrusted markdown. |
-| **SCA-04** | `psy/psysh`: Local Privilege Escalation | **Medium** | Context-Dep | Only exploitable if attacker can write to the CWD. |
-| **IAC-02** | Missing `--no-install-recommends` | **Medium** | True Positive | Increases attack surface and image size. |
-| **AUTH-01** | Insufficient Rate Limiting (IP-based) | **High** | True Positive | Rate limiting is only applied per-username (CWE-307). Endpoint is vulnerable to password spraying. |
-| **IAC-03** | Missing `HEALTHCHECK` | **Low** | True Positive | Affects availability and monitoring. |
+A scanner reporting something is not proof. Each finding was therefore tested against a running copy of the application (production Docker setup: nginx, PHP-FPM, MariaDB, Redis, seeded with test accounts, reachable from localhost only).
+
+*   **True Positive**: the weakness was reproduced in this application or its containers.
+*   **False Positive (in this application)**: the scanner is right that the component version is vulnerable, but the vulnerable function cannot be reached here. It should still be updated.
+
+**Severity** below is the risk for *this* application, which can differ from the generic scanner score.
+
+| Finding ID | Vulnerability | Source | Scanner severity | Severity here | Verdict |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **NET-01** | PHP-FPM, MariaDB and Redis ports published | Manual (retest) | n/a | **Critical** if reachable | True Positive |
+| **AUTH-01** | No IP-based login rate limiting | ZAP Fuzzer | n/a | **High** | True Positive |
+| **SEC-01** | Passwords committed in `.env.test.prod` | Manual (retest) | not flagged | **High** | True Positive |
+| **XSS-01** | Stored XSS in "assign test" window | Manual (retest) | not flagged | **Medium** | True Positive |
+| **LOG-01** | Web errors are not logged | Manual (retest) | n/a | **Medium** | True Positive |
+| **IAC-01** | Containers start as root | Trivy | High | **Medium** | True Positive |
+| **SCA-04** | `psy/psysh` local privilege escalation | composer audit | Medium | **Low** | True Positive |
+| **AUTH-02** | Second login route `POST /login` crashes | Manual (retest) | n/a | **Low** | True Positive |
+| **IAC-02** | Missing `--no-install-recommends` | Trivy | Medium | **Low** | True Positive |
+| **IAC-03** | Missing `HEALTHCHECK` | Trivy | Low | **Low** | True Positive |
+| **SCA-01** | [`lodash` code injection (CVE-2026-4800)](https://nvd.nist.gov/vuln/detail/CVE-2026-4800) | npm audit | Critical | **Low** | False Positive here |
+| **SCA-02** | [`symfony/http-foundation` auth bypass (CVE-2025-64500)](https://nvd.nist.gov/vuln/detail/CVE-2025-64500) | composer audit | High | **Low** | False Positive here |
+| **SCA-03** | `league/commonmark` XSS / SSRF | composer audit | Medium | **Low** | False Positive here |
+
+SCA-01, SCA-02 and IAC-01 were rated higher in the April version. Testing in the running application showed the real risk is lower.
+
+---
+
+## 🧪 Verification Evidence
+
+Test scripts and the screenshot are in [`evidence/`](evidence/).
+
+### NET-01: Internal services published (True Positive)
+*   **Test**: [`net-01-fastcgi.py`](evidence/net-01-fastcgi.py) speaks FastCGI straight to port 9000, without nginx.
+*   **Result**: PHP-FPM executed the application and answered (`X-Powered-By: PHP/8.4.13`).
+*   **Why it is real**: [`compose.test.prod.yml`](code/compose.test.prod.yml) publishes `9000`, `3306` and `6379` without a bind address, so Docker listens on all interfaces. An exposed FastCGI port is a well-known route to remote code execution.
+*   **Limit**: only a harmless request was sent, to a local copy. Whether a firewall blocks these ports on the live host was not tested.
+
+### AUTH-01: Password spraying (True Positive)
+*   **Test**: [`auth-01-spraying.py`](evidence/auth-01-spraying.py) sends real Livewire login requests with a valid CSRF token, as a browser would.
+
+| Scenario | Result |
+| :--- | :--- |
+| Same username, 8 wrong passwords | Attempts 1-5 rejected, **6-8 throttled** |
+| 30 different usernames, one password, one IP | **30 of 30 processed, never throttled** |
+| Spray that includes an existing test account | **Logged in** |
+
+*   **Why it is real**: the throttle key is `username|ip`, so every new username starts at zero. The login in the last row used the seeded test password, which shows the mechanism and says nothing about real users' passwords.
+
+### SEC-01: Committed passwords (True Positive)
+*   **Test**: `git ls-files` lists `code/.env.test.prod`, and it contains values for `DB_PASSWORD` (8 characters) and `REDIS_PASSWORD` (5 characters).
+*   **Why it is real**: everyone with repository access can read them, and the services using them are published (NET-01). Gitleaks did not flag these values, so its clean result in April was a **false negative**.
+
+### XSS-01: Stored cross-site scripting (True Positive)
+*   **Test**: logged in as a mentor, created a client with the first name `<img src=x onerror="this.replaceWith('[XSS: ...]')">`, then chose **Test toewijzen** (assign test).
+*   **Result**: the injected JavaScript ran in the browser. The client list shows the same name as harmless text, the window does not.
+
+![Injected JavaScript running in the assign test window](evidence/xss-001-assign-test.png)
+
+*   **Why it is real**: [`assign-tests-to-client-modal.blade.php`](code/resources/views/roles/staff/assign-tests-to-client-modal.blade.php#L5) prints the name with `{!! !!}` (no escaping). Admins use the same component; the admin screen itself was not tested.
+
+### LOG-01: Errors are not logged (True Positive)
+*   **Test**: triggered a server error (AUTH-02) and read `storage/logs/laravel.log`.
+*   **Result**: nothing was written. The file belonged to `root` with mode `644`, while PHP workers run as `www-data`. After changing the permissions, the same error appeared.
+*   **Why it happens**: the entrypoint fixes ownership *before* it waits for the database. Errors during that wait create the log file as `root`.
+
+### IAC-01: Root containers (True Positive, lower severity)
+*   **Test**: `docker exec app id` and `docker top`.
+*   **Result**: both containers default to `uid=0`, and the PHP-FPM and nginx **master** processes run as root. The **workers** that handle web requests run as `www-data` and `nginx`.
+*   **Why Medium instead of High**: a bug in the web application does not directly give root. It needs a second step.
+
+### SCA-04: PsySH auto-load (True Positive, low risk)
+*   **Test**: placed a `.psysh.php` file in a writable directory and started `php artisan tinker` there as root.
+*   **Result**: the planted file ran as `uid=0`.
+*   **Why Low**: an attacker must already be able to write a file, and an administrator must start tinker in that folder. `www-data` cannot write to the application root, only below `storage/`.
+
+### AUTH-02: Broken second login route (True Positive)
+*   **Test**: `POST /login` with a valid CSRF token.
+*   **Result**: HTTP 500, `Rate limiter [login] is not defined`.
+*   **Why Low**: it cannot be used to log in at the moment. Adding only the missing limiter would open a second login path that also needs the AUTH-01 protection.
+
+### IAC-02 and IAC-03 (True Positive, hardening)
+*   **IAC-02**: simulating the Dockerfile's `apt-get install` gives **603 packages, or 404 with `--no-install-recommends`**.
+*   **IAC-03**: `docker inspect` shows no health check on `app` and `nginx` (`db` has one).
+
+### SCA-01: lodash (False Positive in this application)
+*   **Test 1**: [`sca-01-lodash.js`](evidence/sca-01-lodash.js), run inside the app container, **did** execute injected code with the installed `4.17.23`. The library is vulnerable.
+*   **Test 2**: lodash is only pulled in by `concurrently`, a developer tool. `concurrently` never calls `_.template`, and the built browser files contain no lodash.
+*   **Why False Positive**: no request to the application reaches the vulnerable function.
+
+### SCA-02: Symfony PATH_INFO (False Positive in this application)
+*   **Test 1**: [`sca-02-pathinfo.php`](evidence/sca-02-pathinfo.php) returns `pathInfo = 'admin/dashboard'` (no leading `/`). The library bug is present.
+*   **Test 2**: unauthenticated requests to `/index.phpadmin/dashboard` and `/index.phpsuperadmin/dashboard` return **404**; `/admin/dashboard` redirects to the login page.
+*   **Why False Positive**: access control is attached to routes (`role:` middleware), and the code has no path-prefix checks that the bug could bypass.
+
+### SCA-03: CommonMark (False Positive in this application)
+*   **Test**: code review only. The application never renders user-supplied Markdown. The only Markdown mail is Laravel's standard notification template, and the join request mail is a normal Blade view.
+*   **Why False Positive**: there is no input path to the parser.
 
 ---
 
 ## 🛠️ Technical Remediation Guide
 
+These fixes are recommendations. They have not been applied or retested.
+
 ### CRITICAL
 
-#### 1. [SCA-01] lodash: Arbitrary Code Injection
-*   **CVE / Advisory**: [CVE-2026-4800](https://nvd.nist.gov/vuln/detail/CVE-2026-4800) | [GHSA-35jh-r3h4-6jhm](https://github.com/advisories/GHSA-35jh-r3h4-6jhm)
-*   **Severity**: **9.8 Critical** (CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H)
-*   **Risk**: Attackers can execute arbitrary JavaScript in the application context by passing crafted key names into `_.template` options imports or exploiting prototype pollution chains.
-*   **Remediation**: Update `lodash` to version `4.18.1` or later using `npm audit fix` or by updating `package.json`.
+#### [NET-01] Stop publishing internal services
+*   Remove the `ports:` entries of `app`, `db` and `redis` in [`compose.test.prod.yml`](code/compose.test.prod.yml). Containers reach each other over the Compose network without them. If host access is needed, bind to `127.0.0.1:3306:3306`.
+*   **Documentation**: [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/)
 
-#### 2. [SCA-02] symfony/http-foundation: Authorization Bypass
-*   **CVE / Advisory**: [CVE-2025-64500](https://nvd.nist.gov/vuln/detail/CVE-2025-64500) | [FriendsOfPHP Advisory](https://github.com/FriendsOfPHP/security-advisories/blob/master/symfony/http-foundation/CVE-2025-64500.yaml)
-*   **Severity**: **7.3 High** (CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:L)
-*   **Risk**: The `Request` class incorrectly parses the `PATH_INFO` server variable, producing a path without a leading `/`. Firewalls and prefix-based access control rules (such as `/admin`) can be bypassed.
-*   **Remediation**: Update Symfony core dependencies to version `>= 7.3.7` (or `6.4.29` / `5.4.50`) using `composer update symfony/http-foundation`.
+### HIGH
 
-#### 3. [IAC-01] Containerized Processes Running as Root
-*   **Affected Files**: [`code/Dockerfile`](code/Dockerfile#L39-L48) and [`code/Dockerfile.nginx`](code/Dockerfile.nginx#L10-L15)
-*   **Risk**: A compromised container process gains root access to the container filesystem and potentially the host machine.
-*   **Current Vulnerable Configuration**:
-    In [`code/Dockerfile`](code/Dockerfile#L39-L48):
-    ```dockerfile
-    # Copy entrypoint
-    COPY ./php-fpm-entrypoint /usr/local/bin/php-entrypoint
-
-    # Give permissions to everything in bin/
-    RUN chmod a+x /usr/local/bin/*
-
-    ENTRYPOINT ["/usr/local/bin/php-entrypoint"]
-
-    CMD ["php-fpm"]
-    ```
-    Neither `Dockerfile` nor `Dockerfile.nginx` specifies a `USER` directive, causing container processes (`php-fpm` and `nginx`) to run with root privileges (`UID 0`).
-*   **What Should Be There**:
-    A non-root user should be created and activated with the `USER` instruction before runtime, ensuring the container adheres to the principle of least privilege:
-    ```dockerfile
-    # Create dedicated user and assign appropriate ownership
-    RUN useradd -G www-data,root -u 1000 -d /home/appuser appuser \
-        && chown -R appuser:appuser /usr/share/nginx/html
-
-    # Switch to non-root user
-    USER appuser
-
-    ENTRYPOINT ["/usr/local/bin/php-entrypoint"]
-    CMD ["php-fpm"]
-    ```
-    For [`code/Dockerfile.nginx`](code/Dockerfile.nginx), either use an unprivileged base image (`nginxinc/nginx-unprivileged:alpine`) or switch to `USER nginx` after granting access to the necessary cache/pid directories and running on an unprivileged port (e.g. 8080).
-
-#### 4. [AUTH-01] Insufficient Rate Limiting (Missing IP-based Throttling)
+#### [AUTH-01] Insufficient Rate Limiting (Missing IP-based Throttling)
 *   **Affected File**: [`code/app/Livewire/Auth/Login.php`](code/app/Livewire/Auth/Login.php#L72-L96)
 *   **Risk**: Vulnerable to "Password Spraying" from a single IP (WSTG-ATHN-03).
 *   **Current Vulnerable Code**:
@@ -175,22 +256,98 @@ The following vulnerabilities were identified and verified as True Positives.
     RateLimiter::hit($this->throttleKey());
     RateLimiter::hit($this->ipThrottleKey());
     ```
+*   **Documentation**: [Laravel rate limiting](https://laravel.com/docs/12.x/rate-limiting), [WSTG-ATHN-03](https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/03-Testing_for_Weak_Lock_Out_Mechanism)
+
+#### [SEC-01] Remove committed passwords
+*   Generate new, long random passwords for MariaDB and Redis. The old ones stay in git history, so changing them is the essential step.
+*   Run `git rm --cached code/.env.test.prod`, add it to `.gitignore` and commit only an example file without values.
+*   Add a `.dockerignore` that excludes `.env*`; the Dockerfile uses `COPY . .`.
+
+### MEDIUM
+
+#### [XSS-01] Escape the client name
+*   In [`assign-tests-to-client-modal.blade.php`](code/resources/views/roles/staff/assign-tests-to-client-modal.blade.php#L5), keep the `<strong>` from the translation but escape the user input with `e()`:
+    ```blade
+    {!! __('manage-clients.selectTestsForClient', ['client' => e($client->first_name . ' ' . $client->last_name)]) !!}
+    ```
+*   **Documentation**: [Laravel Blade, displaying unescaped data](https://laravel.com/docs/12.x/blade#displaying-unescaped-data)
+
+#### [LOG-01] Fix log ownership
+*   In [`php-fpm-entrypoint`](code/php-fpm-entrypoint), run the `chown -R www-data:www-data storage` step again after the migrations, or log to `stderr` (`LOG_CHANNEL=stderr`).
+*   **Documentation**: [Laravel logging](https://laravel.com/docs/12.x/logging)
+
+#### [IAC-01] Containerized Processes Running as Root
+*   **Affected Files**: [`code/Dockerfile`](code/Dockerfile#L39-L48) and [`code/Dockerfile.nginx`](code/Dockerfile.nginx#L10-L15)
+*   **Risk**: A compromised container process gains root access to the container filesystem and potentially the host machine.
+*   **Current Vulnerable Configuration**:
+    In [`code/Dockerfile`](code/Dockerfile#L39-L48):
+    ```dockerfile
+    # Copy entrypoint
+    COPY ./php-fpm-entrypoint /usr/local/bin/php-entrypoint
+
+    # Give permissions to everything in bin/
+    RUN chmod a+x /usr/local/bin/*
+
+    ENTRYPOINT ["/usr/local/bin/php-entrypoint"]
+
+    CMD ["php-fpm"]
+    ```
+    Neither `Dockerfile` nor `Dockerfile.nginx` specifies a `USER` directive, causing container processes (`php-fpm` and `nginx`) to run with root privileges (`UID 0`).
+*   **What Should Be There**:
+    A non-root user should be created and activated with the `USER` instruction before runtime, ensuring the container adheres to the principle of least privilege:
+    ```dockerfile
+    # Create dedicated user and assign appropriate ownership
+    RUN useradd -G www-data -u 1000 -d /home/appuser appuser \
+        && chown -R appuser:appuser /usr/share/nginx/html
+
+    # Switch to non-root user
+    USER appuser
+
+    ENTRYPOINT ["/usr/local/bin/php-entrypoint"]
+    CMD ["php-fpm"]
+    ```
+    For [`code/Dockerfile.nginx`](code/Dockerfile.nginx), either use an unprivileged base image (`nginxinc/nginx-unprivileged:alpine`) or switch to `USER nginx` after granting access to the necessary cache/pid directories and running on an unprivileged port (e.g. 8080).
+
+    The current entrypoint runs `npm ci`, `chown` and migrations at startup. Move these to the image build (or a separate init step) first, otherwise they fail as a non-root user.
+*   **Documentation**: [Dockerfile `USER`](https://docs.docker.com/reference/dockerfile/#user)
+
+### LOW
+
+#### [AUTH-02] Decide on one login route
+*   Disable Fortify's unused login route, or define `RateLimiter::for('login', ...)` with the same per-account and per-IP limits as AUTH-01.
+*   **Documentation**: [Laravel Fortify](https://laravel.com/docs/12.x/fortify)
+
+#### [SCA-04], [IAC-02], [IAC-03]
+*   `composer update psy/psysh` (`>= 0.12.19`).
+*   Add `--no-install-recommends` to `apt-get install` and retest the image build.
+*   Add a `HEALTHCHECK` to both images.
+
+#### [SCA-01] lodash: Arbitrary Code Injection
+*   **CVE / Advisory**: [CVE-2026-4800](https://nvd.nist.gov/vuln/detail/CVE-2026-4800) | [GHSA-35jh-r3h4-6jhm](https://github.com/advisories/GHSA-35jh-r3h4-6jhm)
+*   **Generic severity**: **9.8 Critical** (CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H)
+*   **Risk**: Attackers can execute arbitrary JavaScript in the application context by passing crafted key names into `_.template` options imports or exploiting prototype pollution chains.
+*   **Remediation**: Update `lodash` to version `4.18.1` or later using `npm audit fix` or by updating `package.json`.
+
+#### [SCA-02] symfony/http-foundation: Authorization Bypass
+*   **CVE / Advisory**: [CVE-2025-64500](https://nvd.nist.gov/vuln/detail/CVE-2025-64500) | [FriendsOfPHP Advisory](https://github.com/FriendsOfPHP/security-advisories/blob/master/symfony/http-foundation/CVE-2025-64500.yaml)
+*   **Generic severity**: **7.3 High** (CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:L)
+*   **Risk**: The `Request` class incorrectly parses the `PATH_INFO` server variable, producing a path without a leading `/`. Firewalls and prefix-based access control rules (such as `/admin`) can be bypassed.
+*   **Remediation**: Update Symfony core dependencies to version `>= 7.3.7` (or `6.4.29` / `5.4.50`) using `composer update symfony/http-foundation`.
+
+#### [SCA-03] league/commonmark
+*   `composer update league/commonmark --with-dependencies`.
 
 ---
 
-## 🔍 DAST Findings: Login Throttling Analysis
+## ⚠️ Not Yet Assessed
 
-Since this application uses CSRF protection, **OWASP ZAP Fuzzer** was used to simulate a brute-force attack on the login endpoint.
-
-*   **Vulnerability [AUTH-01]**: The application triggers throttling when the **same username** is targeted repeatedly. However, when the fuzzer **rotates usernames**, no throttling occurred for the single source IP.
-*   **Root Cause**: The component [`code/app/Livewire/Auth/Login.php`](code/app/Livewire/Auth/Login.php#L93-L96) constructs the throttle key as `$this->username . '|' . request()->ip()`. No standalone rate limiting exists for `request()->ip()`.
-*   **Result**: The rate limiter is too narrowly scoped. It fails to protect the **login endpoint** itself from automated spamming from a single source.
-*   **Impact**: Highly vulnerable to "Credential Stuffing" and "Password Spraying" (WSTG-ATHN-03).
-
+*   **New advisories since April**: on 7 December 2026 `composer audit` reports 85 advisories in 16 packages and `npm audit` reports 12 vulnerable packages (2 critical, 8 high). Apart from the findings above, these have not been triaged.
+*   **Authorization in the "assign test" component**: `openForClient()` loads any user ID without an ownership check in the code. This should be tested for access across organisations.
+*   **Live environment**: all tests ran on a local copy.
 
 ---
 
 ## ✅ Verified Secure Configurations
-*   **Framework Health**: PHP version 8.4.13 is current.
-*   **Information Leakage**: `APP_DEBUG` is set to `false` in production-equivalent environment.
-*   **Secrets Management**: `Gitleaks` found no hardcoded credentials in the repository history.
+*   **Information Leakage**: `APP_DEBUG` is `false` in `.env.test.prod`.
+*   **Per-account throttling**: confirmed to block after 5 failed attempts.
+*   **Output escaping**: the client list showed the XSS payload as plain text.
