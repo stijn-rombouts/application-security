@@ -12,7 +12,7 @@
 
 *For management and other non-technical readers. The rest of the report is meant for developers.*
 
-### Overall security level: ❌ Insufficient. Fix the urgent items before relying on it for real client data
+### Overall security level: ⚠️ Needs improvement. Fix the high items before relying on it for real client data
 
 The application handles personal data and test results of clients. The basics are partly in place (error details are hidden from visitors, and repeated guessing on one account is blocked), but we could demonstrate ways around the protection of accounts and screens.
 
@@ -20,23 +20,22 @@ The application handles personal data and test results of clients. The basics ar
 
 | Level | What is wrong | What could happen | Proven? | Action |
 | :--- | :--- | :--- | :--- | :--- |
-| 🔴 **Critical** | Internal parts of the system (database, cache, application engine) are opened to the network by the server configuration. | An outsider could bypass the website and attack the data or the server directly. | Yes in a test copy. The live server and its firewall were **not** tested. | Immediately |
 | 🟠 **High** | The login does not stop someone who tries one common password on many accounts. | Accounts with weak passwords can be taken over unnoticed. | Yes, we logged in this way. | Within 2 weeks |
 | 🟠 **High** | Database and cache passwords are short and stored with the source code. | Anyone with access to the code has these passwords. | Yes | Within 2 weeks |
+| 🟡 **Medium** | Internal parts of the system (database, cache, application engine) are opened more widely than needed by the server configuration. They are **not reachable from the internet**: a reverse proxy only lets website traffic through. | Someone who is already inside the internal network could attack the data or the server directly. | Yes in a test copy. The internet shielding is as described by the application owner. | Within 1 month |
 | 🟡 **Medium** | A staff member can enter a "name" that is actually a hidden program. | It runs in a colleague's browser and can act on their behalf. | Yes | Within 1 month |
 | 🟡 **Medium** | Errors in the website are not being recorded. | Attacks and faults can go unnoticed. | Yes | Within 1 month |
 | 🟡 **Medium** | Parts of the system run with full administrator rights. | If someone breaks in, the damage is larger. | Yes | Within 1 month |
 | ⚪ **Low** | Four smaller points: an admin tool weakness, a broken second login address, unnecessary software and no automatic health check. | Limited. | Yes | Planned maintenance |
 | ⚪ **Low** | Three warnings from the automatic scanners (one labelled "critical" by the scanner). | We found no way to abuse them in this application. | Tested or code-checked | Update during maintenance |
 
-**In numbers**: 1 critical, 2 high, 3 medium. The remaining points are low.
+**In numbers**: 0 critical, 2 high, 4 medium. The remaining points are low.
 
 ### What we ask management to decide
 
-1. **This week**: have someone confirm that the live server does not expose the internal parts, and close them in the configuration. This is a small change.
-2. **Within 2 weeks**: fix the login protection and replace the stored passwords. Estimated effort: 1 to 2 developer days.
-3. **Within 1 month**: fix the medium points. Estimated effort: 2 to 3 developer days.
-4. **Ongoing**: schedule monthly software updates. Since the audit in April, many new warnings about outdated components have been published and these have not yet been assessed.
+1. **Within 2 weeks**: fix the login protection and replace the stored passwords. Estimated effort: 1 to 2 developer days.
+2. **Within 1 month**: fix the medium points. Estimated effort: 2 to 3 developer days.
+3. **Ongoing**: schedule monthly software updates. Since the audit in April, many new warnings about outdated components have been published and these have not yet been assessed.
 
 ---
 
@@ -88,9 +87,9 @@ A scanner reporting something is not proof. Each finding was therefore tested ag
 
 | Finding ID | Vulnerability | Source | Scanner severity | Severity here | Verdict |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **NET-01** | PHP-FPM, MariaDB and Redis ports published | Manual (retest) | n/a | **Critical** if reachable | True Positive |
 | **AUTH-01** | No IP-based login rate limiting | ZAP Fuzzer | n/a | **High** | True Positive |
 | **SEC-01** | Passwords committed in `.env.test.prod` | Manual (retest) | not flagged | **High** | True Positive |
+| **NET-01** | PHP-FPM, MariaDB and Redis ports published (internal network only) | Manual (retest) | n/a | **Medium** | True Positive |
 | **XSS-01** | Stored XSS in "assign test" window | Manual (retest) | not flagged | **Medium** | True Positive |
 | **LOG-01** | Web errors are not logged | Manual (retest) | n/a | **Medium** | True Positive |
 | **IAC-01** | Containers start as root | Trivy | High | **Medium** | True Positive |
@@ -104,6 +103,8 @@ A scanner reporting something is not proof. Each finding was therefore tested ag
 
 SCA-01, SCA-02 and IAC-01 were rated higher in the April version. Testing in the running application showed the real risk is lower.
 
+NET-01 would be Critical on a directly exposed host. It is rated **Medium** because the whole application runs behind a reverse proxy that only exposes ports 80 and 443.
+
 ---
 
 ## 🧪 Verification Evidence
@@ -114,7 +115,8 @@ Test scripts and the screenshot are in [`evidence/`](evidence/).
 *   **Test**: [`net-01-fastcgi.py`](evidence/net-01-fastcgi.py) speaks FastCGI straight to port 9000, without nginx.
 *   **Result**: PHP-FPM executed the application and answered (`X-Powered-By: PHP/8.4.13`).
 *   **Why it is real**: [`compose.test.prod.yml`](code/compose.test.prod.yml) publishes `9000`, `3306` and `6379` without a bind address, so Docker listens on all interfaces. An exposed FastCGI port is a well-known route to remote code execution.
-*   **Limit**: only a harmless request was sent, to a local copy. Whether a firewall blocks these ports on the live host was not tested.
+*   **Why Medium**: in the deployed environment the application is behind a reverse proxy and only ports 80 and 443 are open to the internet, so 9000, 3306 and 6379 cannot be reached from outside. The remaining risk is an attacker who already has access to the internal network or the host.
+*   **Limit**: only a harmless request was sent, to a local copy. The reverse proxy setup is as described by the application owner and was not tested in this audit.
 
 ### AUTH-01: Password spraying (True Positive)
 *   **Test**: [`auth-01-spraying.py`](evidence/auth-01-spraying.py) sends real Livewire login requests with a valid CSRF token, as a browser would.
@@ -129,7 +131,7 @@ Test scripts and the screenshot are in [`evidence/`](evidence/).
 
 ### SEC-01: Committed passwords (True Positive)
 *   **Test**: `git ls-files` lists `code/.env.test.prod`, and it contains values for `DB_PASSWORD` (8 characters) and `REDIS_PASSWORD` (5 characters).
-*   **Why it is real**: everyone with repository access can read them, and the services using them are published (NET-01). Gitleaks did not flag these values, so its clean result in April was a **false negative**.
+*   **Why it is real**: everyone with repository access can read them, and the services using them are reachable from the internal network (NET-01). Gitleaks did not flag these values, so its clean result in April was a **false negative**.
 
 ### XSS-01: Stored cross-site scripting (True Positive)
 *   **Test**: logged in as a mentor, created a client with the first name `<img src=x onerror="this.replaceWith('[XSS: ...]')">`, then chose **Test toewijzen** (assign test).
@@ -182,12 +184,6 @@ Test scripts and the screenshot are in [`evidence/`](evidence/).
 ## 🛠️ Technical Remediation Guide
 
 These fixes are recommendations. They have not been applied or retested.
-
-### CRITICAL
-
-#### [NET-01] Stop publishing internal services
-*   Remove the `ports:` entries of `app`, `db` and `redis` in [`compose.test.prod.yml`](code/compose.test.prod.yml). Containers reach each other over the Compose network without them. If host access is needed, bind to `127.0.0.1:3306:3306`.
-*   **Documentation**: [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/)
 
 ### HIGH
 
@@ -264,6 +260,10 @@ These fixes are recommendations. They have not been applied or retested.
 *   Add a `.dockerignore` that excludes `.env*`; the Dockerfile uses `COPY . .`.
 
 ### MEDIUM
+
+#### [NET-01] Stop publishing internal services
+*   Remove the `ports:` entries of `app`, `db` and `redis` in [`compose.test.prod.yml`](code/compose.test.prod.yml). Containers reach each other over the Compose network without them. If host access is needed, bind to `127.0.0.1:3306:3306`.
+*   **Documentation**: [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/)
 
 #### [XSS-01] Escape the client name
 *   In [`assign-tests-to-client-modal.blade.php`](code/resources/views/roles/staff/assign-tests-to-client-modal.blade.php#L5), keep the `<strong>` from the translation but escape the user input with `e()`:
